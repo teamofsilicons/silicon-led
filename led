@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""led: turn a small pixel image (one pixel = one LED, black = unlit) into an LED panel render.
+
+  led render PANEL [-o OUT] [--preset square|wide|tablet|mobile | --size WxH] [--exposure N|auto]
+                   [--angled] [--samples N] [--draft]
+  led preview PANEL [-o OUT]           a quick dot sketch, no Blender (seconds, for laying things out)
+  led check PANEL                      what will go wrong: vanishing shadows, washed highlights, no margin
+  led pixelate IMAGE --width N [--colors K] [-o OUT]
+                                       any image (logo, drawing, photo) down to a panel, as a starting point
+
+The render is the Blender Cycles LED wall (blender/build_wall.py, unchanged from the one that made the website's
+images), so the same panel with the same options gives the same picture. Blender is found at $BLENDER or
+/Applications/Blender.app.
+"""
+import argparse, os, subprocess, sys
+from PIL import Image, ImageDraw
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RENDERER = os.path.join(HERE, 'blender', 'build_wall.py')
+PRESETS = {'square': (1080, 1080), 'wide': (2880, 1440), 'tablet': (2048, 1536), 'mobile': (1080, 1350)}
+OFF = 31                           # the renderer counts a pixel whose brightest channel is at or under this as unlit
+
+
+def load(path):
+    return Image.open(path).convert('RGB')
+
+
+def lit_fraction(img):
+    px = img.load(); n = 0
+    for y in range(img.height):
+        for x in range(img.width):
+            if max(px[x, y]) > OFF: n += 1
+    return n / (img.width * img.height)
+
+
+def auto_exposure(img):
+    """Sparse sprites on black want -1.0; big bright areas want -1.8 so their highlights keep their colour."""
+    f = lit_fraction(img)
+    if f <= .15: return -1.0
+    if f >= .22: return -1.8
+    return round(-1.0 - (f - .15) / .07 * .8, 2)
+
+
+def blender():
+    for b in (os.environ.get('BLENDER'), '/Applications/Blender.app/Contents/MacOS/Blender'):
+        if b and os.path.exists(b): return b
+    sys.exit('led: Blender not found. Install it, or set BLENDER to its executable.')
+
+
+def cmd_render(a):
+    img = load(a.panel)
+    if a.size: w, h = (int(v) for v in a.size.lower().split('x'))
+    elif a.preset: w, h = PRESETS[a.preset]
+    else:                                                 # the panel's own aspect, 1080 on the shorter side
+        s = 1080 / min(img.width, img.height); w, h = round(img.width * s), round(img.height * s)
+    if a.draft: w, h, samples = w // 2, h // 2, 32
+    else: samples = a.samples
+    if not a.angled and abs(w / h - img.width / img.height) > .01:
+        print(f'led: note: {w}x{h} is not the panel\'s aspect ({img.width}x{img.height}), so the edges crop or extend')
+    exposure = auto_exposure(img) if a.exposure == 'auto' else float(a.exposure)
+    out = os.path.abspath(a.output or os.path.splitext(a.panel)[0] + '-led.png')
+    root = out[:-4] if out.lower().endswith('.png') else out
+    args = [blender(), '-b', '-P', RENDERER, '--', '--panel', os.path.abspath(a.panel), '--ground', '-1',
+            '--res', f'{w}x{h}', '--samples', str(samples), '--px', '32', '--exposure', str(exposure),
+            '--out', root]
+    if not a.angled: args.append('--ortho')
+    print(f'led: rendering {img.width}x{img.height} LEDs -> {w}x{h}, exposure {exposure}, {samples} samples'
+          f'{", angled" if a.angled else ""}')
+    r = subprocess.run(args, capture_output=True, text=True)
+    if r.returncode or not os.path.exists(root + '.png'):
+        sys.stderr.write(r.stdout[-3000:] + r.stderr[-3000:]); sys.exit('led: render failed')
+    print(root + '.png')
+
+
+def dots(img, width=540):
+    """The panel as round dots on near-black, roughly how the LEDs will sit."""
+    s = width / img.width; w, h = img.width, img.height
+    t = Image.new('RGB', (round(w * s), round(h * s)), (8, 8, 10)); d = ImageDraw.Draw(t); px = img.load()
+    for y in range(h):
+        for x in range(w):
+            c = px[x, y]; a, b = x * s, y * s
+            if max(c) > OFF: d.ellipse([a + s * .1, b + s * .1, a + s * .9, b + s * .9], fill=c)
+            else: d.ellipse([a + s * .38, b + s * .38, a + s * .62, b + s * .62], fill=(20, 20, 24))
+    return t
+
+
+def cmd_preview(a):
+    out = a.output or os.path.splitext(a.panel)[0] + '-dots.png'
+    dots(load(a.panel)).save(out); print(out)
+
+
+def cmd_check(a):
+    img = load(a.panel); px = img.load(); w, h = img.size
+    lit, vanish, pale, colours = 0, 0, 0, set()
+    x0, y0, x1, y1 = w, h, -1, -1
+    for y in range(h):
+        for x in range(w):
+            c = px[x, y]
+            if max(c) == 0: continue
+            if max(c) <= OFF: vanish += 1; continue
+            lit += 1; colours.add(c)
+            if min(c) > 215: pale += 1
+            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+    print(f'{w} x {h} LEDs, {lit} lit ({lit / (w * h):.0%}), {len(colours)} colours, '
+          f'exposure auto -> {auto_exposure(img)}')
+    if lit: print(f'art spans x {x0}..{x1}, y {y0}..{y1} ({x1 - x0 + 1} x {y1 - y0 + 1} LEDs)')
+    ok = True
+    if vanish:
+        ok = False; print(f'  ! {vanish} pixels are too dark to light (brightest channel <= {OFF}): lift them or make them black')
+    if lit and pale / lit > .08:
+        ok = False; print(f'  ! {pale / lit:.0%} of lit pixels are near-white: the glow washes them out; keep highlights saturated, white only for glints')
+    if lit and min(x0, y0, w - 1 - x1, h - 1 - y1) < 2:
+        ok = False; print('  ! the art touches the edge (under 2 LEDs of margin): its glow will be cut off')
+    if ok: print('  looks right')
+
+
+def cmd_pixelate(a):
+    img = Image.open(a.image).convert('RGBA')
+    w = a.width; h = round(img.height * w / img.width)
+    bg = Image.new('RGBA', img.size, (0, 0, 0, 255)); bg.alpha_composite(img)       # transparent is unlit
+    small = bg.convert('RGB').resize((w, h), Image.BOX)
+    small = small.quantize(colors=a.colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert('RGB')
+    px = small.load()
+    for y in range(h):
+        for x in range(w):
+            if max(px[x, y]) <= OFF + 8: px[x, y] = (0, 0, 0)                      # near-black is unlit, not murky
+    pad = a.pad
+    out_img = Image.new('RGB', (w + 2 * pad, h + 2 * pad)); out_img.paste(small, (pad, pad))
+    out = a.output or os.path.splitext(a.image)[0] + '-panel.png'
+    out_img.save(out); print(out)
+
+
+def main():
+    p = argparse.ArgumentParser(prog='led', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest='cmd', required=True)
+    r = sub.add_parser('render', help='render a panel as an LED image (Blender)')
+    r.add_argument('panel'); r.add_argument('-o', '--output')
+    r.add_argument('--preset', choices=PRESETS); r.add_argument('--size', help='WxH, e.g. 1600x900')
+    r.add_argument('--exposure', default='auto'); r.add_argument('--samples', type=int, default=128)
+    r.add_argument('--angled', action='store_true', help='the angled close-up with shallow focus, not straight on')
+    r.add_argument('--draft', action='store_true', help='half size, 32 samples: fast')
+    r.set_defaults(fn=cmd_render)
+    v = sub.add_parser('preview', help='a quick dot sketch, no Blender'); v.add_argument('panel')
+    v.add_argument('-o', '--output'); v.set_defaults(fn=cmd_preview)
+    c = sub.add_parser('check', help='lint a panel against the LED rules'); c.add_argument('panel')
+    c.set_defaults(fn=cmd_check)
+    x = sub.add_parser('pixelate', help='any image down to a panel'); x.add_argument('image')
+    x.add_argument('--width', type=int, required=True); x.add_argument('--colors', type=int, default=24)
+    x.add_argument('--pad', type=int, default=4); x.add_argument('-o', '--output'); x.set_defaults(fn=cmd_pixelate)
+    a = p.parse_args(); a.fn(a)
+
+
+if __name__ == '__main__':
+    main()
