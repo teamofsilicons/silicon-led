@@ -25,9 +25,15 @@ This is a set of tools you run on your own computer. There is no server, account
 | `ledart.py` | Helpers for drawing panels in code. |
 | `blender/build_wall.py` | The renderer. Keep it unchanged, or new images stop matching the website's. |
 | `examples/` | One script per finished artwork. |
+| `test_led.py` | The automated tests. |
 | `skills/led-style/SKILL.md` | The same workflow written for an agent. |
 
-`BLENDER` is the only setting: the full path to Blender, if it isn't in the default place. Images are written next to the panel, or where `-o` says. Nothing else is stored. There are no automated tests, so run `led check` and look at a `--draft` render.
+`BLENDER` is the only setting: the full path to Blender, if it isn't in the default place. Images are written next to the panel, or where `-o` says. Nothing else is stored.
+
+GitHub runs the tests in `test_led.py` on every pull request and every push to `main`. To run them yourself, use
+`python3 -m unittest -v` from the repository root, with Pillow installed. They draw every example and try `led check`,
+`led preview` and `led pixelate`. They do not render, because that needs Blender, so also run `led check` on your panel
+and look at a `--draft` render.
 
 ## Quick start
 
