@@ -1,5 +1,7 @@
 # silicon-led
 
+Last updated: 2026-12-26
+
 The LED look behind the Team of Silicons images: the agents' wall, the mobile hero, and the orange. Give it a small
 pixel image, where **one pixel is one LED** and black is unlit. It renders that image in Blender Cycles as a real LED
 panel: each pixel becomes 2 × 2 round LEDs, with a diffuser glow at three sizes, a little variation from LED to LED,
@@ -7,6 +9,25 @@ a faint grid of unlit LEDs, and a glossy black front.
 
 The renderer, `blender/build_wall.py`, is the same unchanged file that made the website's images. A panel rendered
 here matches those images to within GPU rounding: at most 1–2 levels out of 255.
+
+## How it works
+
+This is a set of tools you run on your own computer. There is no server, account or network call.
+
+1. You make a **panel**, a small PNG with one pixel per LED. Draw it by hand, or write a script with `ledart.py`.
+2. `led check` reads the panel and reports what would look wrong. `led preview` draws a quick dot sketch with Pillow.
+3. `led render` picks the size and exposure, then starts Blender in the background with `blender/build_wall.py`.
+4. `build_wall.py` turns each pixel into 2 × 2 round LEDs with a glow, puts them on a glossy black wall, and renders it with Cycles. It uses the Mac's graphics chip when it can.
+
+| Path | What it is |
+| --- | --- |
+| `led` | The command: `render`, `preview`, `check` and `pixelate`. |
+| `ledart.py` | Helpers for drawing panels in code. |
+| `blender/build_wall.py` | The renderer. Keep it unchanged, or new images stop matching the website's. |
+| `examples/` | One script per finished artwork. |
+| `skills/led-style/SKILL.md` | The same workflow written for an agent. |
+
+`BLENDER` is the only setting: the full path to Blender, if it isn't in the default place. Images are written next to the panel, or where `-o` says. Nothing else is stored. There are no automated tests, so run `led check` and look at a `--draft` render.
 
 ## Quick start
 
